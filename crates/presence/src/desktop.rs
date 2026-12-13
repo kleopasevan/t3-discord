@@ -9,8 +9,12 @@ mod imp {
     };
     use windows_sys::Win32::{
         Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType},
         System::{
-            Console::{ATTACH_PARENT_PROCESS, AttachConsole},
+            Console::{
+                ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE,
+                STD_OUTPUT_HANDLE, SetStdHandle,
+            },
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
                 TH32CS_SNAPPROCESS,
@@ -28,8 +32,22 @@ mod imp {
 
     /// Joins the terminal that launched us. False when started by double-click.
     pub fn attach_terminal() -> bool {
-        // SAFETY: no pointers involved; failure is reported through the result.
-        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 }
+        // SAFETY: handles are only passed back to the system they came from;
+        // failure is reported through the results.
+        unsafe {
+            // Attaching points output at the terminal, even if it was sent to
+            // a file or another program. Those have to be put back.
+            let redirected = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+                .map(|which| (which, GetStdHandle(which)))
+                .into_iter()
+                .filter(|(_, h)| matches!(GetFileType(*h), FILE_TYPE_PIPE | FILE_TYPE_DISK));
+            let redirected: Vec<_> = redirected.collect();
+            let attached = AttachConsole(ATTACH_PARENT_PROCESS) != 0;
+            for (which, handle) in redirected {
+                SetStdHandle(which, handle);
+            }
+            attached
+        }
     }
 
     pub fn message(text: &str) {

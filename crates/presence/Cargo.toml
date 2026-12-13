@@ -17,7 +17,7 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 minisign-verify = "0.3"
 semver = "1"
 self-replace = "1.5"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56"
 
 [build-dependencies]
