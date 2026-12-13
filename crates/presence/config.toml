@@ -1,0 +1,22 @@
+# Settings for T3 Code on Discord. Saving this file applies them right away.
+# Remove the # in front of a line to change it.
+
+# Clear the card after this many minutes without a run. 0 keeps it up.
+#idle_minutes = 30
+
+# Animate the second line: "Vibing." "Vibing.." "Vibing..." between facts.
+#animate = true
+
+# Install new releases by itself.
+#auto_update = true
+
+# Your own second button. Discord hides your buttons from you, others see them.
+#[button]
+#label = "My GitHub"
+#url = "https://github.com/me"
+
+# Projects stay anonymous unless you list them by their title in T3 Code.
+# A url adds a button, which takes the place of your own.
+#[projects."my-app"]
+#name = "My App"
+#url = "https://github.com/me/my-app"

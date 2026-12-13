@@ -1,0 +1,81 @@
+name: Release
+
+# Raising `version` in Cargo.toml on main is the whole release process. Installed
+# copies pick the new version up by themselves.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.read.outputs.number }}
+      is_new: ${{ steps.read.outputs.is_new }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.name == "t3-discord").version')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if gh release view "v$number" > /dev/null 2>&1; then
+            echo "v$number is already out"
+          else
+            echo "is_new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: version
+    if: needs.version.outputs.is_new
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked
+      - shell: powershell
+        run: ./.github/try-install.ps1 target/release/t3-discord.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program
+          path: target/release/t3-discord.exe
+          if-no-files-found: error
+
+  # Apart from the build, so that no dependency's build script sees the key.
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: program
+      - run: cargo install rsign2 --version 0.7.0 --locked
+      - name: Sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key"
+          rsign sign -W -s "$RUNNER_TEMP/key" -x t3-discord.exe.minisig \
+            -c "t3-discord release" -t "t3-discord $VERSION" t3-discord.exe
+          rm "$RUNNER_TEMP/key"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" t3-discord.exe t3-discord.exe.minisig \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --generate-notes

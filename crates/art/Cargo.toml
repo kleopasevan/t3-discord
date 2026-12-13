@@ -1,0 +1,10 @@
+[package]
+name = "t3-discord-art"
+description = "Path-traces the looping artwork shown on the Discord card"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+rayon = "1.12"
+webp-animation = "0.10"

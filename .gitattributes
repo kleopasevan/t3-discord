@@ -1,0 +1,2 @@
+# The signature in there covers these exact bytes.
+crates/presence/testdata/** -text
