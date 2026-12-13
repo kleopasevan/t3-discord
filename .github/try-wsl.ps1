@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 # T3 Code as the program sees it: an open app that is set to use WSL.
 $env:T3CODE_HOME = Join-Path $env:RUNNER_TEMP 't3'
 $data = New-Item -ItemType Directory -Force "$env:T3CODE_HOME\userdata"
-Set-Content "$data\desktop-settings.json" '{"wslBackendEnabled":true,"wslDistro":"Debian","wslOnly":true}'
+Set-Content "$data\desktop-settings.json" '{"wslBackendEnabled":true,"wslDistro":"Ubuntu-24.04","wslOnly":true}'
 $app = Join-Path $env:RUNNER_TEMP 'T3 Code (Nightly).exe'
 Copy-Item "$env:SystemRoot\System32\PING.EXE" $app
 $t3 = Start-Process $app '-n 300 127.0.0.1' -PassThru -WindowStyle Hidden
@@ -19,7 +19,7 @@ try {
     Write-Host 'ok    the reader answers from inside WSL'
 
     Start-Sleep -Seconds 5
-    $left = wsl.exe -d Debian --exec sh -c 'cd; ls -A .cache; ps -e 2>/dev/null' | Out-String
+    $left = wsl.exe -d Ubuntu-24.04 --exec sh -c 'cd; ls -A .cache; ps -e 2>/dev/null' | Out-String
     if ($left -match 't3-discord') { throw "FAILED: left behind in WSL: $left" }
     Write-Host 'ok    nothing is left behind in WSL'
 } finally {

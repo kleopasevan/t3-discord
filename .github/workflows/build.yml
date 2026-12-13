@@ -41,7 +41,7 @@ jobs:
         run: ./.github/try-install.ps1 target/release/t3-discord.exe
       - uses: Vampire/setup-wsl@e707f0b61a07f8ea48a64d83edfcbd4a7af45926
         with:
-          distribution: Debian
+          distribution: Ubuntu-24.04
       - name: Read from WSL
         shell: powershell
         run: ./.github/try-wsl.ps1 target/release/t3-discord.exe
