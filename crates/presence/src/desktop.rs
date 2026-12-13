@@ -8,7 +8,14 @@ mod imp {
         thread::sleep, time::Duration,
     };
     use windows_sys::Win32::{
-        System::Console::{ATTACH_PARENT_PROCESS, AttachConsole},
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::{
+            Console::{ATTACH_PARENT_PROCESS, AttachConsole},
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
+        },
         UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_SETFOREGROUND, MessageBoxW},
     };
     use winreg::{RegKey, enums::HKEY_CURRENT_USER};
@@ -17,6 +24,7 @@ mod imp {
     const APPS: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\t3-discord";
     const NAME: &str = "t3-discord";
     const DETACHED_PROCESS: u32 = 0x8;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     /// Joins the terminal that launched us. False when started by double-click.
     pub fn attach_terminal() -> bool {
@@ -35,6 +43,40 @@ mod imp {
                 title.as_ptr(),
                 MB_ICONINFORMATION | MB_SETFOREGROUND,
             );
+        }
+    }
+
+    pub fn system_program(name: &str) -> PathBuf {
+        let windows = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        PathBuf::from(windows).join("System32").join(name)
+    }
+
+    /// Keeps a console program from flashing a window.
+    pub fn without_window(command: &mut Command) {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    /// Whether the T3 Code app runs, in any of its editions: they are called
+    /// "T3 Code.exe", "T3 Code (Nightly).exe" and so on.
+    pub fn t3_is_open() -> bool {
+        // SAFETY: the snapshot handle is checked and closed, and the entry is
+        // a plain struct whose size is filled in as the API requires.
+        unsafe {
+            let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if all == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(all, &mut entry) != 0;
+            let mut found = false;
+            while more && !found {
+                let name = entry.szExeFile.split(|c| *c == 0).next().unwrap_or(&[]);
+                found = String::from_utf16_lossy(name).starts_with("T3 Code");
+                more = Process32NextW(all, &mut entry) != 0;
+            }
+            CloseHandle(all);
+            found
         }
     }
 
@@ -132,7 +174,7 @@ mod imp {
 /// Elsewhere only `run` and the diagnostics work, which is enough to develop.
 #[cfg(not(windows))]
 mod imp {
-    use std::{io, path::Path, path::PathBuf};
+    use std::{io, path::PathBuf, process::Command};
 
     fn unsupported() -> io::Result<()> {
         Err(io::Error::other(
@@ -143,6 +185,13 @@ mod imp {
         true
     }
     pub fn message(_: &str) {}
+    pub fn system_program(name: &str) -> PathBuf {
+        name.into()
+    }
+    pub fn without_window(_: &mut Command) {}
+    pub fn t3_is_open() -> bool {
+        false
+    }
     pub fn installed() -> Option<PathBuf> {
         None
     }
@@ -159,9 +208,6 @@ mod imp {
         unsupported()
     }
     pub fn delete_program() -> io::Result<()> {
-        unsupported()
-    }
-    pub fn replace_self(_: &Path) -> io::Result<()> {
         unsupported()
     }
     pub fn start() -> io::Result<()> {

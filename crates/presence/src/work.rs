@@ -1,12 +1,14 @@
 //! What an agent is doing right now, judged from its latest turn items.
 
 use crate::names::language;
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Work {
     Idle,
     Thinking,
-    Writing(Option<&'static str>),
+    Writing(Option<Cow<'static, str>>),
     Running(Command),
     Reading,
     Browsing,
@@ -15,7 +17,7 @@ pub enum Work {
     Finished,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Command {
     Test,
     Build,
@@ -54,7 +56,7 @@ pub fn classify(items: &[Item], subagents: usize) -> Work {
 
 fn rank(i: &Item) -> Option<(u8, Work)> {
     let work = match i.kind.as_str() {
-        "file_change" => Work::Writing(language(&i.detail)),
+        "file_change" => Work::Writing(language(&i.detail).map(Cow::Borrowed)),
         "web_search" => Work::Browsing,
         "file_search" => Work::Reading,
         "command_execution" => shell(&i.detail),
@@ -113,7 +115,7 @@ fn shell(line: &str) -> Work {
             .into_iter()
             .chain(langs)
             .find(|l| !matches!(*l, "config" | "docs"));
-        return Work::Writing(code.or(first));
+        return Work::Writing(code.or(first).map(Cow::Borrowed));
     }
     if has(&["sed -i", "apply_patch", "git apply"]) {
         return Work::Writing(None);
@@ -172,7 +174,7 @@ mod tests {
             item("dynamic_tool", false, 3, "Read"),
             item("file_change", false, 12, "src/app.tsx"),
         ];
-        assert_eq!(classify(&items, 0), Work::Writing(Some("React")));
+        assert_eq!(classify(&items, 0), Work::Writing(Some("React".into())));
     }
 
     #[test]
@@ -181,7 +183,7 @@ mod tests {
             item("file_change", false, 1, "a.rs"),
             item("file_change", false, 9, "b.py"),
         ];
-        assert_eq!(classify(&items, 0), Work::Writing(Some("Rust")));
+        assert_eq!(classify(&items, 0), Work::Writing(Some("Rust".into())));
     }
 
     #[test]
@@ -208,7 +210,7 @@ mod tests {
     fn shell_lines() {
         assert_eq!(
             shell("cat > src/main.rs <<'E'\nfn main(){}"),
-            Work::Writing(Some("Rust"))
+            Work::Writing(Some("Rust".into()))
         );
         assert_eq!(
             shell("cd app && git push origin main"),

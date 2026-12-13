@@ -3,6 +3,7 @@
 use crate::work::{self, Item, Work};
 use chrono::{DateTime, Duration, Local, NaiveDate, SecondsFormat, Utc};
 use rusqlite::{Connection, OpenFlags, params};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -14,7 +15,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Snapshot {
     pub work: Work,
     pub model: String,
@@ -33,7 +34,7 @@ pub struct Snapshot {
     pub today: Today,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Today {
     pub runs: u64,
     pub streak: u32,
@@ -66,6 +67,7 @@ pub struct T3 {
 pub fn data_dir() -> Option<PathBuf> {
     let home = env::var_os("T3CODE_HOME")
         .map(PathBuf::from)
+        .filter(|h| h.is_absolute())
         .or_else(|| env::home_dir().map(|h| h.join(".t3")))?;
     Some(home.join("userdata"))
 }
@@ -75,8 +77,12 @@ fn server_started(dir: &Path) -> Option<DateTime<Utc>> {
     let raw = fs::read_to_string(dir.join("server-runtime.json")).ok()?;
     let v: Value = serde_json::from_str(&raw).ok()?;
     let port = u16::try_from(v["port"].as_u64()?).ok()?;
-    let mut at = ("localhost", port).to_socket_addrs().ok()?;
-    at.any(|a| TcpStream::connect_timeout(&a, StdDuration::from_millis(400)).is_ok())
+    // It listens on one address if told to, else everywhere.
+    let host = v["host"].as_str().filter(|h| *h != "0.0.0.0" && *h != "::");
+    (host.unwrap_or("localhost"), port)
+        .to_socket_addrs()
+        .ok()?
+        .any(|a| TcpStream::connect_timeout(&a, StdDuration::from_millis(400)).is_ok())
         .then(|| time(v["startedAt"].as_str()?))?
 }
 
@@ -538,7 +544,7 @@ mod tests {
                INSERT INTO orchestration_v2_projection_plans VALUES ('r', 'todo_list', 'active', '{\"steps\":[{\"status\":\"completed\"},{\"status\":\"running\"},{\"status\":\"pending\"}]}');
                INSERT INTO orchestration_v2_projection_provider_turns VALUES ('a', 1, '{\"tokenUsage\":{\"usedTokens\":380000,\"maxTokens\":1000000}}');"));
         let s = t.snapshot(at(NOW), at(START)).unwrap();
-        assert_eq!(s.work, Work::Writing(Some("Rust")));
+        assert_eq!(s.work, Work::Writing(Some("Rust".into())));
         assert_eq!((s.agents, s.plan, s.context), (1, Some((1, 3)), Some(38)));
         assert_eq!(s.effort.as_deref(), Some("high"));
         assert_eq!(s.project.as_deref(), Some("secret-client"));

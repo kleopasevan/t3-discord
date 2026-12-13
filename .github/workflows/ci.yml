@@ -21,13 +21,5 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
-  # The README's one-liner, against a program built from this commit.
-  installer:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked
-      - name: Install, check, uninstall
-        shell: powershell
-        run: ./.github/try-install.ps1 target/release/t3-discord.exe
+  program:
+    uses: ./.github/workflows/build.yml

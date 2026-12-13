@@ -6,8 +6,10 @@ mod desktop;
 mod discord;
 mod names;
 mod t3;
+#[cfg(windows)]
 mod update;
 mod work;
+mod wsl;
 
 use card::{Activity, compose};
 use chrono::Utc;
@@ -25,7 +27,9 @@ use std::{
     thread::{self, sleep},
     time::{Duration, Instant, SystemTime},
 };
-use t3::T3;
+use t3::{Snapshot, T3};
+use work::Work;
+use wsl::Wsl;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -39,6 +43,8 @@ Shows what your T3 Code agents are doing on your Discord profile.
   t3-discord preview    Print the card it would show right now
   t3-discord uninstall  Stop and remove it
   t3-discord version    Print the version";
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How often T3 is read.
 const TICK: Duration = Duration::from_secs(1);
@@ -66,6 +72,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Inside WSL. The argument is the temporary copy that is running.
+    if let ["read", copy @ ..] = args.as_slice() {
+        for copy in copy {
+            let _ = fs::remove_file(copy);
+        }
+        let mut source = None;
+        let read = || read_local(&mut source).map_err(|e| e.to_string());
+        return match wsl::serve(read, TICK) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     let terminal = desktop::attach_terminal();
     let done = match args.as_slice() {
         [] | ["install"] => install(),
@@ -73,7 +91,7 @@ fn main() -> ExitCode {
         ["preview"] => preview(),
         ["doctor"] => doctor(),
         ["uninstall"] => uninstall(),
-        ["version" | "--version" | "-V"] => Ok(update::current().to_string()),
+        ["version" | "--version" | "-V"] => Ok(VERSION.into()),
         ["help" | "--help" | "-h"] => Ok(HELP.into()),
         _ => Err(format!("Unknown command.\n\n{HELP}").into()),
     };
@@ -173,14 +191,23 @@ fn update() -> Result<String> {
     if !desktop::is_installed() {
         return Err("Only an installed copy can update. Run t3-discord to install it.".into());
     }
-    Ok(match update::install_newer()? {
+    Ok(match newer()? {
         Some(v) => {
             stop_running()?;
             desktop::start()?;
             format!("Updated to {v}.")
         }
-        None => format!("{} is the latest version.", update::current()),
+        None => format!("{} is the latest version.", VERSION),
     })
+}
+
+#[cfg(windows)]
+fn newer() -> Result<Option<String>> {
+    Ok(update::install_newer()?.map(|v| v.to_string()))
+}
+#[cfg(not(windows))]
+fn newer() -> Result<Option<String>> {
+    Err("Updates only exist for Windows.".into())
 }
 
 fn uninstall() -> Result<String> {
@@ -197,10 +224,71 @@ fn open_t3() -> Result<T3> {
     T3::open(&t3::data_dir().ok_or("no home folder for this user")?)
 }
 
+/// T3 Code in the system this process runs in.
+fn read_local(source: &mut Option<T3>) -> Result<Option<Snapshot>> {
+    let t3 = match source {
+        Some(t) => t,
+        None => source.insert(open_t3()?),
+    };
+    let read = t3.read(Utc::now());
+    if read.is_err() {
+        // Reopen next time: T3 may have moved to a new database.
+        *source = None;
+    }
+    read
+}
+
+/// Every place T3 Code for Windows can keep its data.
+#[derive(Default)]
+struct Sources {
+    local: Option<T3>,
+    wsl: Wsl,
+}
+
+impl Sources {
+    fn read(&mut self) -> Result<Option<Snapshot>> {
+        let wsl = self.wsl.read();
+        self.combine(wsl)
+    }
+
+    /// Waits for WSL to answer, for when there is only one chance.
+    fn read_patiently(&mut self) -> Result<Option<Snapshot>> {
+        let wsl = self.wsl.read_patiently();
+        self.combine(wsl)
+    }
+
+    fn combine(&mut self, wsl: Option<wsl::Answer>) -> Result<Option<Snapshot>> {
+        let Some(wsl) = wsl else {
+            return read_local(&mut self.local);
+        };
+        let there = wsl.reading.map_err(Into::into);
+        if wsl.only {
+            return there;
+        }
+        // T3 can use both at once. Without data on Windows that is no problem.
+        let here = read_local(&mut self.local).unwrap_or_default();
+        if there.is_err() && here.is_some() {
+            return Ok(here);
+        }
+        Ok(busier(there?, here))
+    }
+}
+
+/// The one with something going on. The first if neither or both do.
+fn busier(a: Option<Snapshot>, b: Option<Snapshot>) -> Option<Snapshot> {
+    let rank = |s: &Option<Snapshot>| match s.as_ref().map(|s| &s.work) {
+        None => 0,
+        Some(Work::Idle) => 1,
+        Some(Work::Finished) => 2,
+        Some(_) => 3,
+    };
+    if rank(&b) > rank(&a) { b } else { a }
+}
+
 fn preview() -> Result<String> {
     let cfg = Config::load()?;
-    let card = open_t3()?
-        .read(Utc::now())?
+    let card = Sources::default()
+        .read_patiently()?
         .and_then(|s| compose(&s, &cfg, Utc::now()));
     Ok(match card {
         Some(card) => serde_json::to_string_pretty(&card)?,
@@ -232,15 +320,13 @@ fn checks() -> Vec<Check> {
         },
         Check {
             name: "T3 Code",
-            result: open_t3()
-                .and_then(|mut t| t.read(Utc::now()))
-                .map(|s| match s {
-                    Some(s) => format!(
-                        "open, {} agents running, {} runs today",
-                        s.agents, s.today.runs
-                    ),
-                    None => "installed, not open right now".into(),
-                }),
+            result: Sources::default().read_patiently().map(|s| match s {
+                Some(s) => format!(
+                    "open, {} agents running, {} runs today",
+                    s.agents, s.today.runs
+                ),
+                None => "installed, not open right now".into(),
+            }),
         },
     ];
     if let Some(id) = id {
@@ -261,7 +347,7 @@ fn checks() -> Vec<Check> {
 fn doctor() -> Result<String> {
     let all = checks();
     let text = all.iter().map(|c| c.to_string()).collect::<Vec<_>>();
-    let text = format!("t3-discord {}\n{}", update::current(), text.join("\n"));
+    let text = format!("t3-discord {}\n{}", VERSION, text.join("\n"));
     if all.iter().any(|c| c.result.is_err()) {
         Err(text.into())
     } else {
@@ -275,7 +361,7 @@ fn run() -> Result<()> {
         return Err("Already running.".into());
     };
     let stop = config::dir()?.join("stop");
-    log(&format!("started {}", update::current()));
+    log(&format!("started {}", VERSION));
     let updated = Arc::new(AtomicBool::new(false));
     if desktop::is_installed() {
         // After an update, Settings still lists the old version.
@@ -286,7 +372,7 @@ fn run() -> Result<()> {
         thread::spawn(move || keep_updated(&updated));
     }
 
-    let mut source: Option<T3> = None;
+    let mut sources = Sources::default();
     let mut sink = Sink::default();
     let mut trouble = String::new();
     while !stop.exists() && !updated.load(Ordering::Acquire) {
@@ -296,14 +382,12 @@ fn run() -> Result<()> {
             sink = Sink::default();
         }
         let cfg = &settings.current;
-        let card = match read(&mut source, cfg) {
+        let card = match read(&mut sources, cfg) {
             Ok(card) => {
                 trouble.clear();
                 card
             }
             Err(e) => {
-                // Reopen next time: T3 may have moved to a new database.
-                source = None;
                 let e = e.to_string();
                 if e != trouble {
                     log(&e);
@@ -331,7 +415,7 @@ fn keep_updated(updated: &AtomicBool) {
     sleep(FIRST_UPDATE);
     loop {
         if Config::load().is_ok_and(|c| c.auto_update) {
-            match update::install_newer() {
+            match newer() {
                 Ok(Some(v)) => {
                     log(&format!("updated to {v}"));
                     return updated.store(true, Ordering::Release);
@@ -386,13 +470,8 @@ fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-fn read(source: &mut Option<T3>, cfg: &Config) -> Result<Option<Activity>> {
-    let t3 = match source {
-        Some(t) => t,
-        None => source.insert(open_t3()?),
-    };
-    let now = Utc::now();
-    Ok(t3.read(now)?.and_then(|s| compose(&s, cfg, now)))
+fn read(sources: &mut Sources, cfg: &Config) -> Result<Option<Activity>> {
+    Ok(sources.read()?.and_then(|s| compose(&s, cfg, Utc::now())))
 }
 
 /// Keeps Discord showing the latest card without flooding it.
@@ -454,5 +533,39 @@ impl Sink {
             // Discord also clears the card by itself when this process ends.
             let _ = link.show(None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_the_busier_side() {
+        let at = |work| {
+            Some(Snapshot {
+                work,
+                model: String::new(),
+                driver: String::new(),
+                effort: None,
+                project: None,
+                since: None,
+                agents: 0,
+                plan: None,
+                context: None,
+                today: t3::Today::default(),
+            })
+        };
+        let work = |s: Option<Snapshot>| s.unwrap().work;
+        assert_eq!(
+            work(busier(at(Work::Idle), at(Work::Reading))),
+            Work::Reading
+        );
+        assert_eq!(
+            work(busier(at(Work::Waiting), at(Work::Reading))),
+            Work::Waiting
+        );
+        assert_eq!(work(busier(None, at(Work::Idle))), Work::Idle);
+        assert!(busier(None, None).is_none());
     }
 }

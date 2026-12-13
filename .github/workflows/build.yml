@@ -1,0 +1,52 @@
+name: Build
+
+# Builds and tries out the one file people install. Used by CI and Release.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The part that runs inside WSL. Static, so any distro will do.
+  reader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reader
+          path: target/x86_64-unknown-linux-musl/release/t3-discord
+          if-no-files-found: error
+
+  program:
+    needs: reader
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: reader
+          path: reader
+      - run: cargo build --release --locked
+        env:
+          T3_DISCORD_WSL_READER: ${{ github.workspace }}/reader/t3-discord
+      - name: Install, check, uninstall
+        shell: powershell
+        run: ./.github/try-install.ps1 target/release/t3-discord.exe
+      - uses: Vampire/setup-wsl@e707f0b61a07f8ea48a64d83edfcbd4a7af45926
+        with:
+          distribution: Debian
+      - name: Read from WSL
+        shell: powershell
+        run: ./.github/try-wsl.ps1 target/release/t3-discord.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program
+          path: target/release/t3-discord.exe
+          if-no-files-found: error

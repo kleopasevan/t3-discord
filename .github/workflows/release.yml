@@ -34,25 +34,23 @@ jobs:
             echo "is_new=true" >> "$GITHUB_OUTPUT"
           fi
 
-  build:
+  test:
     needs: version
     if: needs.version.outputs.is_new
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
-      - run: cargo build --release --locked
-      - shell: powershell
-        run: ./.github/try-install.ps1 target/release/t3-discord.exe
-      - uses: actions/upload-artifact@v7
-        with:
-          name: program
-          path: target/release/t3-discord.exe
-          if-no-files-found: error
+
+  build:
+    needs: version
+    if: needs.version.outputs.is_new
+    uses: ./.github/workflows/build.yml
 
   # Apart from the build, so that no dependency's build script sees the key.
   publish:
-    needs: [version, build]
+    needs: [version, test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

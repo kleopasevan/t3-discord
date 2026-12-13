@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn projects_stay_private_until_shared() {
-        let s = snap(Work::Writing(Some("Rust")));
+        let s = snap(Work::Writing(Some("Rust".into())));
         assert!(!all(&s, &cfg()).contains("secret-client"));
 
         let mut c = cfg();

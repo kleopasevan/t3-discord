@@ -80,8 +80,9 @@ url = "https://github.com/me/my-app"   # optional, takes over your button
 
 ## Limits
 
-- It reads T3 Code's data on the same computer. Threads that run on a linked
-  environment, such as a VPS, are stored there and do not show up.
+- It reads T3 Code's data on the same computer, also when T3 Code is set to run
+  in WSL. Threads that run on a linked environment, such as a VPS, are stored
+  there and do not show up.
 - T3 Code's database is not a public interface. If an update changes it, the
   card disappears and running `t3-discord.exe` again says why.
 
@@ -97,6 +98,11 @@ cargo run -rp t3-discord-art -- art       # re-render the artwork
 `crates/presence` is the program. `crates/art` is the path tracer that draws the
 loops. Discord only animates pictures it loads from a URL, so each version uses
 the `art/` folder of its own release tag, through jsDelivr.
+
+A server in WSL keeps its data where Windows cannot read it live. So the release
+contains this program's Linux build too, which `wsl.rs` runs in that distro while
+T3 Code is open. To include it in a build of your own, set
+`T3_DISCORD_WSL_READER` to the path of an `x86_64-unknown-linux-musl` build.
 
 ### Release
 

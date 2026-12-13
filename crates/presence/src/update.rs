@@ -20,10 +20,6 @@ const PUBLIC_KEY: &str = "RWQKIxlAgL1M2AemoIeAk03rvyjXwCUg0zXuaqI0Fb8vQDshf0vCXt
 const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 const MAX_PROGRAM: u64 = 64 << 20;
 
-pub fn current() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("cargo checks the version")
-}
-
 /// Installs the latest release if it is newer. Returns its version, after which
 /// the caller has to restart.
 pub fn install_newer() -> Result<Option<Version>> {
@@ -34,7 +30,7 @@ pub fn install_newer() -> Result<Option<Version>> {
         .body_mut()
         .read_to_string()?;
     let version = claimed_version(&signature)?;
-    if version <= current() {
+    if version <= Version::parse(env!("CARGO_PKG_VERSION"))? {
         return Ok(None);
     }
     let program = web
